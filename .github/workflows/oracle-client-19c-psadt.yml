@@ -23,7 +23,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install PowerShell modules
         shell: powershell
@@ -81,7 +81,7 @@ jobs:
 
       - name: Upload logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: oracle-client-19c-psadt-logs
           path: ${{ runner.temp }}/logs

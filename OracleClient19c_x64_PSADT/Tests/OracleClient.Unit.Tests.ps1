@@ -22,12 +22,10 @@ BeforeAll {
         'Remove-ADTRegistryKey' = { param([System.String]$Path, [System.String]$LiteralPath, [switch]$Recurse) }
         'Set-ADTEnvironmentVariable' = { param([System.String]$Variable, [System.String]$Value, [System.EnvironmentVariableTarget]$Target) }
     }
+    # Always use the stubs, even where the real PSAppDeployToolkit module is installed (no auto-loading of it).
     foreach ($name in $stubs.Keys)
     {
-        if (!(Get-Command -Name $name -ErrorAction SilentlyContinue))
-        {
-            $null = New-Item -Path "Function:\global:$name" -Value $stubs[$name]
-        }
+        Set-Item -Path "Function:\global:$name" -Value $stubs[$name]
     }
     Import-Module -Name $extension -Force -DisableNameChecking
     $script:moduleName = 'PSAppDeployToolkit.Extensions'
@@ -40,6 +38,10 @@ BeforeAll {
 
 AfterAll {
     Remove-Module -Name PSAppDeployToolkit.Extensions -Force -ErrorAction SilentlyContinue
+    foreach ($name in 'Write-ADTLogEntry', 'Start-ADTProcess', 'Remove-ADTFolder', 'Remove-ADTRegistryKey', 'Set-ADTEnvironmentVariable')
+    {
+        Remove-Item -Path "Function:\global:$name" -ErrorAction SilentlyContinue
+    }
 }
 
 Describe 'Package scripts' {
@@ -424,6 +426,7 @@ Describe 'Remove-OracleClientLeftover' {
         $oraHome = Join-Path -Path $TestDrive -ChildPath 'leftover_home'
         $null = New-Item -Path (Join-Path -Path $oraHome -ChildPath 'bin') -ItemType Directory -Force
         Mock -ModuleName $moduleName Remove-ADTFolder {}
+        Mock -ModuleName $moduleName Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock -ModuleName $moduleName Test-Path { $true } -ParameterFilter { $LiteralPath -like '*Oracle - OraClient19Home1' }
         Remove-OracleClientLeftover -OracleHome $oraHome -HomeName 'OraClient19Home1'
         Should -Invoke -ModuleName $moduleName Remove-ADTFolder -ParameterFilter { $LiteralPath -eq $oraHome } -Times 1 -Exactly
