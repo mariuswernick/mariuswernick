@@ -41,43 +41,33 @@ jobs:
           $paths = 'Package\Invoke-AppDeployToolkit.ps1', 'Package\PSAppDeployToolkit.Extensions\PSAppDeployToolkit.Extensions.psm1', 'Detection\Detect-OracleClient19c.ps1', 'Build-Package.ps1'
           $results = foreach ($p in $paths) { Invoke-ScriptAnalyzer -Path $p -Severity Error, Warning -ExcludeRule PSAvoidUsingWriteHost, PSUseShouldProcessForStateChangingFunctions, PSUseSingularNouns }
           $results | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 300 | Write-Host
+          foreach ($r in $results) { Write-Host "::$(if ($r.Severity -eq 'Error') { 'error' } else { 'warning' }) title=PSScriptAnalyzer $($r.RuleName)::$($r.ScriptName):$($r.Line) $($r.Message -replace '\r?\n', ' ')" }
+          Write-Host "::notice title=PSScriptAnalyzer::$(@($results).Count) finding(s)"
           if ($results | Where-Object Severity -eq 'Error') { throw 'PSScriptAnalyzer reported errors.' }
 
       - name: Unit tests (Windows PowerShell 5.1)
+        if: ${{ !cancelled() }}
         shell: powershell
-        run: |
-          Import-Module Pester -MinimumVersion 5.5.0
-          $c = New-PesterConfiguration
-          $c.Run.Path = 'Tests\OracleClient.Unit.Tests.ps1'
-          $c.Run.Exit = $true
-          $c.Output.Verbosity = 'Detailed'
-          $c.TestResult.Enabled = $true
-          $c.TestResult.OutputPath = "$env:RUNNER_TEMP\unit-ps51.xml"
-          Invoke-Pester -Configuration $c
+        run: ./Tests/Invoke-CiPester.ps1 -Path 'Tests/OracleClient.Unit.Tests.ps1' -Name 'Unit tests (Windows PowerShell 5.1)' -ResultFile "$env:RUNNER_TEMP/unit-ps51.xml"
 
       - name: Unit tests (PowerShell 7)
+        if: ${{ !cancelled() }}
         shell: pwsh
-        run: |
-          Import-Module Pester -MinimumVersion 5.5.0
-          $c = New-PesterConfiguration
-          $c.Run.Path = 'Tests/OracleClient.Unit.Tests.ps1'
-          $c.Run.Exit = $true
-          $c.Output.Verbosity = 'Detailed'
-          $c.TestResult.Enabled = $true
-          $c.TestResult.OutputPath = "$env:RUNNER_TEMP/unit-ps7.xml"
-          Invoke-Pester -Configuration $c
+        run: ./Tests/Invoke-CiPester.ps1 -Path 'Tests/OracleClient.Unit.Tests.ps1' -Name 'Unit tests (PowerShell 7)' -ResultFile "$env:RUNNER_TEMP/unit-ps7.xml"
 
-      - name: Integration tests (real PSADT 4.1.8, fake Oracle media)
+      - name: Integration tests (real PSADT 4.1.8 + fake Oracle media)
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: ./Tests/Invoke-CiPester.ps1 -Path 'Tests/Integration/Package.Integration.Tests.ps1' -Name 'Integration tests (real PSADT 4.1.8 + fake Oracle media)' -ResultFile "$env:RUNNER_TEMP/integration.xml"
+
+      - name: Report PSADT errors
+        if: failure()
         shell: powershell
         run: |
-          Import-Module Pester -MinimumVersion 5.5.0
-          $c = New-PesterConfiguration
-          $c.Run.Path = 'Tests\Integration\Package.Integration.Tests.ps1'
-          $c.Run.Exit = $true
-          $c.Output.Verbosity = 'Detailed'
-          $c.TestResult.Enabled = $true
-          $c.TestResult.OutputPath = "$env:RUNNER_TEMP\integration.xml"
-          Invoke-Pester -Configuration $c
+          $lines = Get-ChildItem "$env:SystemRoot\Logs\Software" -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime |
+            Select-String -Pattern 'type="3"' | ForEach-Object { if ($_.Line -match '<!\[LOG\[(.*?)\]LOG\]!>') { "$($_.Filename): $($Matches[1])" } }
+          $lines | Select-Object -Last 10 | ForEach-Object { Write-Host "::warning title=PSADT log error::$(($_ -replace '\r?\n', ' ') -replace '::', ': :')" }
+          Get-ChildItem 'C:\FakeOracleTest' -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "::warning title=$($_.Name)::$((Get-Content $_.FullName -Tail 6) -join ' || ')" }
 
       - name: Collect logs
         if: always()
