@@ -1,0 +1,97 @@
+name: Oracle Client 19c PSADT package
+
+on:
+  push:
+    paths:
+      - 'OracleClient19c_x64_PSADT/**'
+      - '.github/workflows/oracle-client-19c-psadt.yml'
+  pull_request:
+    paths:
+      - 'OracleClient19c_x64_PSADT/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: OracleClient19c_x64_PSADT
+
+jobs:
+  test:
+    name: Lint, unit and integration tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PowerShell modules
+        shell: powershell
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          Install-Module PSAppDeployToolkit -RequiredVersion 4.1.8 -Scope CurrentUser -Force
+          Get-Module -ListAvailable Pester, PSScriptAnalyzer, PSAppDeployToolkit | Format-Table Name, Version, Path -AutoSize
+
+      - name: PSScriptAnalyzer
+        shell: powershell
+        run: |
+          $paths = 'Package\Invoke-AppDeployToolkit.ps1', 'Package\PSAppDeployToolkit.Extensions\PSAppDeployToolkit.Extensions.psm1', 'Detection\Detect-OracleClient19c.ps1', 'Build-Package.ps1'
+          $results = foreach ($p in $paths) { Invoke-ScriptAnalyzer -Path $p -Severity Error, Warning -ExcludeRule PSAvoidUsingWriteHost, PSUseShouldProcessForStateChangingFunctions, PSUseSingularNouns }
+          $results | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 300 | Write-Host
+          if ($results | Where-Object Severity -eq 'Error') { throw 'PSScriptAnalyzer reported errors.' }
+
+      - name: Unit tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          Import-Module Pester -MinimumVersion 5.5.0
+          $c = New-PesterConfiguration
+          $c.Run.Path = 'Tests\OracleClient.Unit.Tests.ps1'
+          $c.Run.Exit = $true
+          $c.Output.Verbosity = 'Detailed'
+          $c.TestResult.Enabled = $true
+          $c.TestResult.OutputPath = "$env:RUNNER_TEMP\unit-ps51.xml"
+          Invoke-Pester -Configuration $c
+
+      - name: Unit tests (PowerShell 7)
+        shell: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 5.5.0
+          $c = New-PesterConfiguration
+          $c.Run.Path = 'Tests/OracleClient.Unit.Tests.ps1'
+          $c.Run.Exit = $true
+          $c.Output.Verbosity = 'Detailed'
+          $c.TestResult.Enabled = $true
+          $c.TestResult.OutputPath = "$env:RUNNER_TEMP/unit-ps7.xml"
+          Invoke-Pester -Configuration $c
+
+      - name: Integration tests (real PSADT 4.1.8, fake Oracle media)
+        shell: powershell
+        run: |
+          Import-Module Pester -MinimumVersion 5.5.0
+          $c = New-PesterConfiguration
+          $c.Run.Path = 'Tests\Integration\Package.Integration.Tests.ps1'
+          $c.Run.Exit = $true
+          $c.Output.Verbosity = 'Detailed'
+          $c.TestResult.Enabled = $true
+          $c.TestResult.OutputPath = "$env:RUNNER_TEMP\integration.xml"
+          Invoke-Pester -Configuration $c
+
+      - name: Collect logs
+        if: always()
+        shell: powershell
+        run: |
+          $dest = "$env:RUNNER_TEMP\logs"
+          New-Item -Path $dest -ItemType Directory -Force | Out-Null
+          Copy-Item "$env:SystemRoot\Logs\Software" "$dest\PSADT" -Recurse -ErrorAction SilentlyContinue
+          Copy-Item 'C:\FakeOracleTest' "$dest\FakeOracle" -Recurse -ErrorAction SilentlyContinue
+          Copy-Item "$env:RUNNER_TEMP\*.xml" $dest -ErrorAction SilentlyContinue
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracle-client-19c-psadt-logs
+          path: ${{ runner.temp }}/logs
